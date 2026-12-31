@@ -5066,6 +5066,7 @@ spawn(function()
 								local targetMob = FindEnemyIn(ReplicatedStorage, Ms)
                 if targetMob and targetMob:FindFirstChild("HumanoidRootPart") then	
                 TP(targetMob.HumanoidRootPart.CFrame * CFrame.new(0, 30, 0))
+				end
 							else
 								for i,v in pairs(game.Workspace.Enemies:GetChildren()) do
 									if not string.find(v.Name,"Boss") and v.Humanoid.Health > 0 and (v.HumanoidRootPart.Position-CFrameMon.Position).Magnitude <= 1000 then
