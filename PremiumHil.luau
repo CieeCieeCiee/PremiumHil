@@ -32,7 +32,6 @@ if _G.Fast_Delay == nil then
 	_G.Fast_Delay = 0.3
 end
 
-local VirtualUser=game:service'VirtualUser'
 game:service'Players'.LocalPlayer.Idled:connect(function()
 	VirtualUser:CaptureController()
 	VirtualUser:ClickButton2(Vector2.new())
@@ -3834,6 +3833,7 @@ spawn(function()
 						end
 					end
 				end
+				end
 			else
 				wait(2)
 			end
@@ -3848,7 +3848,7 @@ spawn(function()
 				if Auto_Farm then
 					if game.Players.LocalPlayer.PlayerGui.Main.Quest.Visible == true then
 						for i,v in pairs(game:GetService("Workspace").Enemies:GetChildren()) do
-							if v.Name == Ms and (v.HumanoidRootPart.Position-_G.PosMon.Position).Magnitude <= 350 then
+							if MatchEnemy(v.Name, Ms) and v:FindFirstChild("HumanoidRootPart") and v:FindFirstChild("Humanoid") and v.Humanoid.Health > 0 and (v.HumanoidRootPart.Position - _G.PosMon.Position).Magnitude <= 350 then
 								if v.Humanoid:FindFirstChild("Animator") then
 									v.Humanoid.Animator:Destroy()
 								end
@@ -5165,6 +5165,7 @@ spawn(function()
 								local targetMob = FindEnemyIn(ReplicatedStorage, Ms)
                 if targetMob and targetMob:FindFirstChild("HumanoidRootPart") then
                 TP(targetMob.HumanoidRootPart.CFrame * CFrame.new(0, 30, 0))
+				end
 							else
 								for i,v in pairs(game.Workspace.Enemies:GetChildren()) do
 									if not string.find(v.Name,"Boss") and v.Humanoid.Health > 0 and (v.HumanoidRootPart.Position-CFrameMon.Position).Magnitude <= 1000 then
@@ -10918,7 +10919,7 @@ function CheckStatus()
 		end
 	end
 end
-CheckStatus()
+pcall(CheckStatus)
 
 Status_Tab:Label("Check Status")
 Status_Tab:Button("Open Fruit Inventory",function()
