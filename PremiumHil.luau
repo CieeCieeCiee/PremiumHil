@@ -69,7 +69,7 @@ local REDEEM_CODES = {
 	"Fudd10",
 	"fudd10_v2",
 	"CHANDLER",
-	-- Stat Reset Codes (hapus "--" di depan jika memang ingin reset stat)
+	-- Stat Reset Codes (hapus "--" jika memang ingin reset stat)
 	-- "KITT_RESET",
 	-- "Sub2UncleKizaru",
 	-- "SUB2GAMERROBOT_RESET1",
@@ -100,6 +100,7 @@ local ActiveTween = nil
 local LastTweenTarget = nil
 local LastTravel = 0
 local LastTakeQuest = 0
+local SpawnPatrolIndex = 1
 
 --==================================================
 -- CLEANUP GUI LAMA
@@ -421,7 +422,7 @@ local function CancelActiveTween()
 end
 
 --==================================================
--- MODERN AUTO FARM ENGINE (DINAMIS LV 1 - TAMAT)
+-- MODERN AUTO FARM ENGINE (ANTI-SANGKUT NPC QUEST)
 --==================================================
 
 local function GetCurrentSea()
@@ -438,13 +439,31 @@ local function GetCurrentSea()
 end
 
 local function CleanName(rawName)
-	return tostring(rawName or ""):gsub(" %[Lv%. ?%d+%]", "")
+	local s = tostring(rawName or "")
+	s = s:gsub("%s*%[Lv%.?%s*%d+%]", "")
+	s = s:gsub("%s*%[Boss%]", "")
+	s = s:gsub("%s*%[Raid Boss%]", "")
+	s = s:gsub("^%s+", ""):gsub("%s+$", "")
+	return s
+end
+
+-- Normalisasi tunggal/jamak (misal "Bandits" == "Bandit", "Mummies" == "Mummy")
+local function NormalizeName(rawName)
+	local s = CleanName(rawName):lower()
+	if s:sub(-3) == "ies" then
+		s = s:sub(1, -4) .. "y"
+	elseif s:sub(-1) == "s" and s:sub(-2) ~= "ss" then
+		s = s:sub(1, -2)
+	end
+	return s
 end
 
 local function MatchEnemy(enemyName, targetName)
-	local a = CleanName(enemyName)
-	local b = CleanName(targetName)
-	return enemyName == targetName or a == b
+	if not enemyName or not targetName then return false end
+	local a = NormalizeName(enemyName)
+	local b = NormalizeName(targetName)
+	if a == "" or b == "" then return false end
+	return a == b or a:find(b, 1, true) ~= nil or b:find(a, 1, true) ~= nil
 end
 
 -- Detektor remote serangan terenkripsi
@@ -470,7 +489,7 @@ for _, folder in ipairs({
 	end
 end
 
--- Quest Tracker (Event + GuideModule + PlayerGui fallback)
+-- Quest Tracker (tersinkron dengan Main.Quest.Visible)
 local QuestController = {
 	CurrentQuest = "",
 	CurrentQuestName = "",
@@ -517,16 +536,22 @@ local function GetQuestsTable()
 	return nil
 end
 
-local function HasActiveQuest()
-	if QuestController.CurrentQuest ~= "" then
-		return true
-	end
+local function GetQuestGui()
 	local mainGui = playerGui:FindFirstChild("Main")
-	local qGui = mainGui and mainGui:FindFirstChild("Quest")
-	if qGui and qGui.Visible then
+	return mainGui and mainGui:FindFirstChild("Quest")
+end
+
+local function HasActiveQuest()
+	local qGui = GetQuestGui()
+	if qGui then
+		if not qGui.Visible then
+			QuestController.CurrentQuest = ""
+			QuestController.CurrentQuestName = ""
+			return false
+		end
 		return true
 	end
-	return false
+	return QuestController.CurrentQuest ~= ""
 end
 
 local function GetActiveQuestMonster()
@@ -539,7 +564,34 @@ local function GetActiveQuestMonster()
 			return CleanName(mobName)
 		end
 	end
+	local qGui = GetQuestGui()
+	if qGui and qGui.Visible then
+		local ok, text = pcall(function()
+			return qGui.Container.QuestTitle.Title.Text
+		end)
+		if ok and type(text) == "string" then
+			local parsed = text:match("Defeat%s+%d+%s+(.-)%s*%(") or text:match("Defeat%s+(.-)%s*%(")
+			if parsed and parsed ~= "" then
+				return CleanName(parsed)
+			end
+		end
+	end
 	return nil
+end
+
+local function TableContainsValue(tbl, target)
+	for _, val in pairs(tbl) do
+		if val == target then
+			return true
+		elseif typeof(val) == "table" then
+			for _, subVal in pairs(val) do
+				if subVal == target then
+					return true
+				end
+			end
+		end
+	end
+	return false
 end
 
 local function GetQuestNPCPosition(questName)
@@ -549,15 +601,12 @@ local function GetQuestNPCPosition(questName)
 	local nearestPos = nil
 	local shortest = math.huge
 	for _, npc in pairs(guide.NPCList) do
-		if typeof(npc) == "table" and npc.Position then
-			for _, val in pairs(npc) do
-				if val == questName then
-					local d = player:DistanceFromCharacter(npc.Position)
-					if d < shortest then
-						shortest = d
-						nearestPos = npc.Position
-					end
-				end
+		if typeof(npc) == "table" and npc.Position and TableContainsValue(npc, questName) then
+			local pos = typeof(npc.Position) == "CFrame" and npc.Position.Position or npc.Position
+			local d = player:DistanceFromCharacter(pos)
+			if d < shortest then
+				shortest = d
+				nearestPos = pos
 			end
 		end
 	end
@@ -866,30 +915,43 @@ local function FindLiveEnemy(targetName)
 	return closest
 end
 
-local function FindEnemySpawnPos(targetName)
+-- Kumpulkan semua posisi spawn monster target untuk patroli (anti diam di NPC)
+local function FindAllEnemySpawns(targetName)
+	local positions = {}
+
+	local function addUnique(pos)
+		for _, p in ipairs(positions) do
+			if (p - pos).Magnitude < 15 then return end
+		end
+		positions[#positions + 1] = pos
+	end
+
 	for _, v in ipairs(ReplicatedStorage:GetChildren()) do
 		if MatchEnemy(v.Name, targetName) and v:FindFirstChild("HumanoidRootPart") then
-			return v.HumanoidRootPart.Position
+			addUnique(v.HumanoidRootPart.Position)
 		end
 	end
+
 	local fortFolder = ReplicatedStorage:FindFirstChild("FortBuilderReplicatedSpawnPositionsFolder")
 	if fortFolder then
 		for _, v in ipairs(fortFolder:GetChildren()) do
 			if not v.Name:find("Boss") and MatchEnemy(v.Name, targetName) then
-				return v:GetPivot().Position
+				addUnique(v:GetPivot().Position)
 			end
 		end
 	end
+
 	local worldOrigin = workspace:FindFirstChild("_WorldOrigin")
 	local spawns = worldOrigin and worldOrigin:FindFirstChild("EnemySpawns")
 	if spawns then
 		for _, v in ipairs(spawns:GetChildren()) do
 			if not v.Name:find("Boss") and MatchEnemy(v.Name, targetName) then
-				return v:GetPivot().Position
+				addUnique(v:GetPivot().Position)
 			end
 		end
 	end
-	return nil
+
+	return positions
 end
 
 --==================================================
@@ -1171,7 +1233,7 @@ task.spawn(function()
 					if (tick() - LastTakeQuest) < 0.75 then return end
 					local npcPos = GetQuestNPCPosition(q.NameQuest)
 					if not npcPos then
-						setStatus("Posisi NPC tidak ketemu", Color3.fromRGB(255, 115, 115))
+						setStatus("NPC tidak ketemu: " .. q.NameQuest, Color3.fromRGB(255, 115, 115))
 						task.wait(1)
 						return
 					end
@@ -1180,24 +1242,43 @@ task.spawn(function()
 					TrySmartPortal(npcPos)
 					TweenTo(npcPos + Vector3.new(0, 3, 0), true)
 
-					if autoAttack and player:DistanceFromCharacter(npcPos) <= 20 then
+					if not autoAttack then return end
+
+					if player:DistanceFromCharacter(npcPos) <= 25 then
+						root.CFrame = CFrame.new(npcPos + Vector3.new(0, 3, 0))
 						CommF_:InvokeServer("StartQuest", q.NameQuest, q.ID)
 						CommF_:InvokeServer("SetSpawnPoint")
 						LastTakeQuest = tick()
-						task.wait(0.3)
+
+						-- Tunggu quest masuk maksimal 1.5 detik
+						local waitStart = tick()
+						repeat task.wait(0.1) until HasActiveQuest() or not autoAttack or (tick() - waitStart) >= 1.5
 					end
 					return
 				end
 
-				-- 2. Tentukan target monster dari quest aktif (atau dari level)
-				local targetMobName = GetActiveQuestMonster() or q.NameMonster
+				-- 2. Tentukan target monster (prioritas dari quest aktif, fallback ke q.NameMonster)
+				local activeMob = GetActiveQuestMonster()
+				local targetMobName = activeMob or q.NameMonster
+
+				-- Jika quest aktif bukan untuk level saat ini dan tidak ada spawnnya, batalkan agar ambil quest baru
 				local enemy = FindLiveEnemy(targetMobName)
+				if not enemy and activeMob and not MatchEnemy(activeMob, q.NameMonster) then
+					local activeSpawns = FindAllEnemySpawns(activeMob)
+					if #activeSpawns == 0 then
+						CommF_:InvokeServer("AbandonQuest")
+						QuestController.CurrentQuest = ""
+						QuestController.CurrentQuestName = ""
+						task.wait(0.3)
+						return
+					end
+				end
 
 				if enemy then
 					local eHrp = enemy:FindFirstChild("HumanoidRootPart")
 					local eHum = enemy:FindFirstChildOfClass("Humanoid")
 					if eHrp and eHum and eHum.Health > 0 then
-						setStatus("Serang: " .. targetMobName, Color3.fromRGB(255, 190, 90))
+						setStatus("Serang: " .. CleanName(enemy.Name), Color3.fromRGB(255, 190, 90))
 						local startTick = tick()
 						repeat
 							if not autoAttack or not root.Parent or hum.Health <= 0 then break end
@@ -1220,18 +1301,23 @@ task.spawn(function()
 						until not HasActiveQuest() or (tick() - startTick) >= 60
 					end
 				else
-					-- 3. Terbang ke titik spawn monster jika belum ada di sekitar
-					local spawnPos = FindEnemySpawnPos(targetMobName)
-					if spawnPos then
+					-- 3. Patroli titik spawn monster (tidak nongkrong di NPC quest)
+					local spawns = FindAllEnemySpawns(targetMobName)
+					if #spawns > 0 then
+						if SpawnPatrolIndex > #spawns then
+							SpawnPatrolIndex = 1
+						end
+						local spawnPos = spawns[SpawnPatrolIndex]
+						SpawnPatrolIndex = SpawnPatrolIndex + 1
+
 						setStatus("Cari: " .. targetMobName, Color3.fromRGB(255, 225, 90))
 						TrySmartPortal(spawnPos)
-						TweenTo(spawnPos + Vector3.new(0, 25, 0), false)
+						TweenTo(spawnPos + Vector3.new(0, 25, 0), true)
+						task.wait(0.25)
 					else
-						local npcPos = GetQuestNPCPosition(q.NameQuest)
-						if npcPos then
-							setStatus("Tunggu spawn: " .. targetMobName, Color3.fromRGB(255, 225, 90))
-							TweenTo(npcPos + Vector3.new(0, 35, 0), false)
-						end
+						-- Cadangan: cari monster terdekat di sekitar area quest agar tidak macet
+						setStatus("Tunggu spawn: " .. targetMobName, Color3.fromRGB(255, 225, 90))
+						task.wait(0.5)
 					end
 				end
 			end)
