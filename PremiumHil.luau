@@ -9,6 +9,7 @@ local UserInputService = game:GetService("UserInputService")
 local CollectionService = game:GetService("CollectionService")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local VirtualUser = game:GetService("VirtualUser")
+local GuiService = safeRef(game:GetService("GuiService"))
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -79,7 +80,7 @@ local REDEEM_CODES = {
 -- SETTINGS & VARIABLES
 --==================================================
 
-local FLY_SPEED = 300
+local FLY_SPEED = 175
 local ARRIVE_DISTANCE = 3
 local SMOOTHNESS = 0.3
 
@@ -103,6 +104,14 @@ local LastTravel = 0
 local LastTakeQuest = 0
 local SpawnPatrolIndex = 1
 
+local prisonerTalkDone = false
+local ATTACK_DELAY = 0.3
+local LastAttack = 0
+local LastBusoTry = 0
+
+local BRING_DELAY = 0.8        -- jeda tarik mob (detik)
+local LastBring = 0
+local LastSimRadius = 0
 --==================================================
 -- CLEANUP GUI LAMA
 --==================================================
@@ -763,8 +772,11 @@ local function EquipBestWeapon()
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not char or not hum or hum.Health <= 0 then return end
 
-	if not char:FindFirstChild("HasBuso") then
-		pcall(function() CommF_:InvokeServer("Buso") end)
+	if not char:FindFirstChild("HasBuso") and (tick() - LastBusoTry) >= 5 then
+		LastBusoTry = tick()
+		task.spawn(function()
+			pcall(function() CommF_:InvokeServer("Buso") end)
+		end)
 	end
 
 	local current = char:FindFirstChildOfClass("Tool")
@@ -789,22 +801,17 @@ end
 local function Attack()
 	local char = player.Character
 	if not char then return end
-
-	local parts = {}
+local parts = {}
 	for _, enemy in ipairs(workspace.Enemies:GetChildren()) do
 		local eHrp = enemy:FindFirstChild("HumanoidRootPart")
 		local eHum = enemy:FindFirstChildOfClass("Humanoid")
 		if enemy ~= char and eHrp and eHum and eHum.Health > 0 then
-			if player:DistanceFromCharacter(eHrp.Position) <= 60 then
-				for _, part in ipairs(enemy:GetChildren()) do
-					if part:IsA("BasePart") then
-						parts[#parts + 1] = { enemy, part }
-					end
-				end
+			if player:DistanceFromCharacter(eHrp.Position) <= 55 then
+				local targetPart = enemy:FindFirstChild("Head") or eHrp
+				parts[#parts + 1] = { enemy, targetPart }
 			end
 		end
 	end
-
 	if #parts == 0 then return end
 
 	local tool = char:FindFirstChildOfClass("Tool")
@@ -842,7 +849,7 @@ local function Attack()
 				remoteOk = true
 			end)
 		end
-		if attackRemote and attackRemoteId then
+		if not remoteOk and attackRemote and attackRemoteId then
 			pcall(function()
 				local seedRemote = netFolder:FindFirstChild("seed")
 				if seedRemote then
@@ -869,30 +876,42 @@ local function Attack()
 end
 
 local function BringMobsNear(targetName, anchorCF)
+	local now = tick()
+	if (now - LastBring) < BRING_DELAY then return end
+	LastBring = now
+
 	local char = player.Character
 	if not char or not char:FindFirstChild("HumanoidRootPart") or not anchorCF then return end
 
-	pcall(sethiddenproperty, player, "SimulationRadius", math.huge)
+	-- Set SimulationRadius cukup tiap 4 detik sekali
+	if (now - LastSimRadius) >= 4 then
+		LastSimRadius = now
+		pcall(sethiddenproperty, player, "SimulationRadius", math.huge)
+	end
 
 	local count = 0
 	for _, mob in ipairs(workspace.Enemies:GetChildren()) do
 		local mHrp = mob:FindFirstChild("HumanoidRootPart")
 		local mHum = mob:FindFirstChildOfClass("Humanoid")
 		if mHrp and mHum and mHum.Health > 0 and MatchEnemy(mob.Name, targetName) then
-			if (mHrp.Position - anchorCF.Position).Magnitude <= 220 then
+			local distToAnchor = (mHrp.Position - anchorCF.Position).Magnitude
+			if distToAnchor <= 120 then
 				count = count + 1
-				local canOwn = true
-				if isnetworkowner then
-					local ok, res = pcall(isnetworkowner, mHrp)
-					if ok then canOwn = res end
+				-- Hanya geser jika mob memang terpisah > 5 stud dari titik kumpul
+				if distToAnchor > 5 then
+					local canOwn = true
+					if isnetworkowner then
+						local ok, res = pcall(isnetworkowner, mHrp)
+						if ok then canOwn = res end
+					end
+					if canOwn then
+						mHrp.CanCollide = false
+						mHum.WalkSpeed = 0
+						mHum.JumpPower = 0
+						mHrp.CFrame = anchorCF
+					end
 				end
-				if canOwn then
-					mHrp.CanCollide = false
-					mHum.WalkSpeed = 0
-					mHum.JumpPower = 0
-					mHrp.CFrame = anchorCF
-				end
-				if count >= 4 then break end
+				if count >= 3 then break end
 			end
 		end
 	end
@@ -930,13 +949,13 @@ local function TweenTo(target, waitFinish)
 
 	local speed
 	if distance < 250 then
-		speed = 285
+		speed = 180
 	elseif distance < 500 then
-		speed = 260
+		speed = 170
 	elseif distance < 1000 then
-		speed = 240
+		speed = 160
 	else
-		speed = 200
+		speed = 150
 	end
 
 	local travelTime = math.max(distance / speed, 0.05)
@@ -1062,6 +1081,190 @@ local function FindAllEnemySpawns(targetName, refPos)
 	end
 
 	return positions
+end
+
+--==================================================
+-- AUTO TALK TAHANAN P1-P3 (OTOMATIS SAAT LV 190+)
+--==================================================
+
+local function ClickGuiButton(btn)
+	if not btn or not btn.Visible then return false end
+
+	if type(firesignal) == "function" then
+		pcall(firesignal, btn.Activated)
+		pcall(firesignal, btn.MouseButton1Click)
+	end
+
+	local pos = btn.AbsolutePosition
+	local size = btn.AbsoluteSize
+	if size.X > 0 and size.Y > 0 then
+		local inset = Vector2.zero
+		local sg = btn:FindFirstAncestorOfClass("ScreenGui")
+		if sg and not sg.IgnoreGuiInset then
+			inset = GuiService:GetGuiInset()
+		end
+		local cx = pos.X + (size.X * 0.5) + inset.X
+		local cy = pos.Y + (size.Y * 0.5) + inset.Y
+		pcall(function()
+			VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
+			task.wait(0.05)
+			VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
+		end)
+		return true
+	end
+	return false
+end
+
+local function FindNearestPrisonerNPC(targetPos, maxDist)
+	maxDist = maxDist or 35
+	local bestNpc, shortest = nil, maxDist
+
+	local function scanFolder(folder)
+		if not folder then return end
+		for _, obj in ipairs(folder:GetChildren()) do
+			if obj:IsA("Model") and obj ~= player.Character and not obj.Name:find("%[Lv") then
+				local part = obj:FindFirstChild("HumanoidRootPart") or obj:FindFirstChild("Head") or obj.PrimaryPart
+				if part then
+					local d = (part.Position - targetPos).Magnitude
+					local nameLower = obj.Name:lower()
+					if d < shortest then
+						if folder.Name == "NPCs" or nameLower:find("prison") or nameLower:find("tahanan") or nameLower:find("escap") then
+							shortest = d
+							bestNpc = obj
+						end
+					end
+				end
+			end
+		end
+	end
+
+	scanFolder(workspace:FindFirstChild("NPCs"))
+	if not bestNpc then
+		scanFolder(workspace)
+	end
+	return bestNpc
+end
+
+local function TriggerNPCInteract(npc)
+	if not npc then return end
+
+	local prompt = npc:FindFirstChildWhichIsA("ProximityPrompt", true)
+	if prompt then
+		if type(fireproximityprompt) == "function" then
+			pcall(fireproximityprompt, prompt)
+		else
+			local key = prompt.KeyboardKeyCode ~= Enum.KeyCode.Unknown and prompt.KeyboardKeyCode or Enum.KeyCode.E
+			VirtualInputManager:SendKeyEvent(true, key, false, game)
+			task.wait(math.max(prompt.HoldDuration + 0.1, 0.15))
+			VirtualInputManager:SendKeyEvent(false, key, false, game)
+		end
+		return
+	end
+
+	local cd = npc:FindFirstChildWhichIsA("ClickDetector", true)
+	if cd and type(fireclickdetector) == "function" then
+		pcall(fireclickdetector, cd)
+		return
+	end
+
+	local part = npc:FindFirstChild("Head") or npc:FindFirstChild("HumanoidRootPart") or npc.PrimaryPart
+	local cam = workspace.CurrentCamera
+	if part and cam then
+		local screenPos, onScreen = cam:WorldToViewportPoint(part.Position)
+		if onScreen then
+			pcall(function()
+				VirtualInputManager:SendMouseButtonEvent(screenPos.X, screenPos.Y, 0, true, game, 0)
+				task.wait(0.05)
+				VirtualInputManager:SendMouseButtonEvent(screenPos.X, screenPos.Y, 0, false, game, 0)
+			end)
+		end
+	end
+	VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+	task.wait(0.1)
+	VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+end
+
+local function HandleDialogueChoices()
+	local mainGui = playerGui:FindFirstChild("Main")
+	local dialogue = mainGui and mainGui:FindFirstChild("Dialogue")
+	if not dialogue then return false end
+
+	local t0 = tick()
+	while autoAttack and not dialogue.Visible and (tick() - t0) < 2 do
+		task.wait(0.1)
+	end
+	if not dialogue.Visible then return false end
+
+	for _ = 1, 4 do
+		if not autoAttack or not dialogue.Visible then break end
+		task.wait(0.35)
+
+		local targetBtn = nil
+		for _, child in ipairs(dialogue:GetDescendants()) do
+			if (child:IsA("TextButton") or child:IsA("ImageButton")) and child.Visible then
+				local btnName = child.Name:lower()
+				local btnText = child:IsA("TextButton") and child.Text:lower() or ""
+				local isCancel = btnName:find("cancel")
+					or btnName:find("close")
+					or btnText:find("bukan kali ini")
+					or btnText:find("nevermind")
+					or btnText:find("tidak")
+					or btnText:find("cancel")
+
+				if not isCancel and (btnName:find("option") or btnText ~= "") then
+					targetBtn = child
+					break
+				end
+			end
+		end
+
+		if targetBtn then
+			ClickGuiButton(targetBtn)
+		else
+			ClickGuiButton(dialogue)
+		end
+		task.wait(0.4)
+	end
+
+	return true
+end
+
+local function RunAutoTalkPrisoners()
+	local points = {
+		{ name = "P1", pos = TARGET_P1 },
+		{ name = "P2", pos = TARGET_P2 },
+		{ name = "P3", pos = TARGET_P3 },
+	}
+
+	for _, point in ipairs(points) do
+		if not autoAttack then return false end
+
+		setStatus("Lv 190 Talk " .. point.name .. "...", Color3.fromRGB(255, 225, 90))
+		TrySmartPortal(point.pos)
+		TweenTo(point.pos + Vector3.new(0, 2, 0), true)
+		if not autoAttack then return false end
+
+		task.wait(0.35)
+		local npc = FindNearestPrisonerNPC(point.pos, 35)
+		if npc then
+			local npcPart = npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChild("Head") or npc.PrimaryPart
+			if npcPart then
+				-- Dekati lewat TweenTo agar tidak memicu snap CFrame / Error 267
+				TweenTo(npcPart.Position + Vector3.new(0, 1, 4), true)
+			end
+			if not autoAttack then return false end
+
+			setStatus("Bicara ke " .. npc.Name .. " (" .. point.name .. ")", Color3.fromRGB(115, 255, 130))
+			TriggerNPCInteract(npc)
+			HandleDialogueChoices()
+		else
+			setStatus("Talk " .. point.name .. ": NPC tidak ketemu", Color3.fromRGB(255, 140, 100))
+		end
+
+		task.wait(0.6)
+	end
+
+	return true
 end
 
 --==================================================
@@ -1437,7 +1640,17 @@ task.spawn(function()
 					setStatus("Menunggu karakter...", Color3.fromRGB(255, 225, 90))
 					return
 				end
-
+-- Otomatis Talk P1 -> P2 -> P3 sekali saat mencapai Lv 190 di Sea 1
+				local lv = player.Data.Level.Value
+				if GetCurrentSea() == "Sea1" and lv >= 190 and lv < 195 and not prisonerTalkDone then
+					local selesai = RunAutoTalkPrisoners()
+					if selesai then
+						prisonerTalkDone = true
+						setStatus("Talk P1-P3 selesai, lanjut farm!", Color3.fromRGB(115, 255, 130))
+						task.wait(0.5)
+					end
+					return
+				end
 				local q = GetBestQuest()
 				if not q then
 					setStatus("Quest tidak ditemukan", Color3.fromRGB(255, 115, 115))
@@ -1503,9 +1716,9 @@ task.spawn(function()
 							if not enemy.Parent or not eHrp.Parent or eHum.Health <= 0 then break end
 
 							local hoverPos = eHrp.Position + Vector3.new(0, 20, 5)
-							local dist = player:DistanceFromCharacter(eHrp.Position)
+							local dist = (hoverPos - root.Position).Magnitude
 
-							if dist > 45 then
+							if dist > 15 then
 								TrySmartPortal(eHrp.Position)
 								TweenTo(hoverPos, false)
 							else
@@ -1513,9 +1726,12 @@ task.spawn(function()
 								root.CFrame = CFrame.new(hoverPos)
 								BringMobsNear(targetMobName, eHrp.CFrame)
 								EquipBestWeapon()
-								Attack()
-							end
-							task.wait(0.08)
+								if (tick() - LastAttack) >= ATTACK_DELAY then
+										LastAttack = tick()
+											Attack()
+								end
+								end
+							task.wait(0.05)
 						until not HasActiveQuest() or (tick() - startTick) >= 60
 					end
 				else
