@@ -155,6 +155,28 @@ edge.Color = Color3.fromRGB(196, 196, 196)
 edge.Thickness = 3
 edge.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 
+-- Auto Scale untuk HP / Layar Kecil (PC tetap 1.0)
+local uiScale = Instance.new("UIScale", frame)
+
+local function updateResponsiveScale()
+	local cam = workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+	local isMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+
+	if isMobile or vp.Y < 600 then
+		-- Skala otomatis menyesuaikan tinggi layar HP (kisaran 0.65 - 0.78)
+		local targetScale = math.clamp((vp.Y * 0.82) / 500, 0.62, 0.78)
+		uiScale.Scale = targetScale
+		frame.Position = UDim2.new(0.5, 0, 0, 24)
+	else
+		uiScale.Scale = 1
+	end
+end
+
+updateResponsiveScale()
+if workspace.CurrentCamera then
+	workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateResponsiveScale)
+end
 --==================================================
 -- HEADER (DRAGGABLE + TITLE + MINIMIZE BUTTON)
 --==================================================
