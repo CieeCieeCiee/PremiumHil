@@ -112,6 +112,8 @@ local LastBusoTry = 0
 local BRING_DELAY = 0.8        -- jeda tarik mob (detik)
 local LastBring = 0
 local LastSimRadius = 0
+
+local NextAttackDelay = 0.5 -- taruh di SETTINGS & VARIABLES
 --==================================================
 -- CLEANUP GUI LAMA
 --==================================================
@@ -1721,14 +1723,17 @@ task.spawn(function()
 								TweenTo(hoverPos, false)
 							else
 								CancelActiveTween()
-								root.CFrame = CFrame.new(hoverPos)
+								if dist > 2.5 then
+									root.CFrame = CFrame.new(hoverPos)
+								end
 								BringMobsNear(targetMobName, eHrp.CFrame)
 								EquipBestWeapon()
-								if (tick() - LastAttack) >= ATTACK_DELAY then
-										LastAttack = tick()
-											Attack()
+								if (tick() - LastAttack) >= NextAttackDelay then
+									LastAttack = tick()
+									NextAttackDelay = 0.48 + (math.random(0, 14) / 100)
+									Attack()
 								end
-								end
+							end
 							task.wait(0.05)
 						until not HasActiveQuest() or (tick() - startTick) >= 60
 					end
