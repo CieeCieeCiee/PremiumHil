@@ -177,6 +177,7 @@ updateResponsiveScale()
 if workspace.CurrentCamera then
 	workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateResponsiveScale)
 end
+
 --==================================================
 -- HEADER (DRAGGABLE + TITLE + MINIMIZE BUTTON)
 --==================================================
@@ -485,11 +486,15 @@ local function CleanName(rawName)
 	return s
 end
 
--- Normalisasi tunggal/jamak (misal "Bandits" == "Bandit", "Mummies" == "Mummy")
+-- Normalisasi tunggal/jamak (exact match agar "Bandit" tidak nyasar ke "Desert Bandit")
 local function NormalizeName(rawName)
 	local s = CleanName(rawName):lower()
 	if s:sub(-3) == "ies" then
 		s = s:sub(1, -4) .. "y"
+	elseif s:sub(-3) == "men" then
+		s = s:sub(1, -4) .. "man"
+	elseif s:sub(-3) == "ves" then
+		s = s:sub(1, -4) .. "f"
 	elseif s:sub(-1) == "s" and s:sub(-2) ~= "ss" then
 		s = s:sub(1, -2)
 	end
@@ -501,7 +506,7 @@ local function MatchEnemy(enemyName, targetName)
 	local a = NormalizeName(enemyName)
 	local b = NormalizeName(targetName)
 	if a == "" or b == "" then return false end
-	return a == b or a:find(b, 1, true) ~= nil or b:find(a, 1, true) ~= nil
+	return a == b
 end
 
 -- Detektor remote serangan terenkripsi
@@ -632,22 +637,50 @@ local function TableContainsValue(tbl, target)
 	return false
 end
 
-local function GetQuestNPCPosition(questName)
+local function GetQuestNPCPosition(questName, levelReq)
 	local guide = GetGuideData()
 	if not guide or not guide.NPCList then return nil end
 
 	local nearestPos = nil
 	local shortest = math.huge
+
 	for _, npc in pairs(guide.NPCList) do
-		if typeof(npc) == "table" and npc.Position and TableContainsValue(npc, questName) then
-			local pos = typeof(npc.Position) == "CFrame" and npc.Position.Position or npc.Position
-			local d = player:DistanceFromCharacter(pos)
-			if d < shortest then
-				shortest = d
-				nearestPos = pos
+		if typeof(npc) == "table" and npc.Position then
+			local npcNameLower = tostring(npc.NPCName or ""):lower()
+
+			-- Cegah Lv 0-14 (BanditQuest1) nyasar ke NPC Marine Starter
+			if questName == "BanditQuest1" and npcNameLower:find("marine") then
+				continue
+			end
+
+			local matched = false
+
+			-- Cara utama Kaitun: cocokkan angka LevelReq dengan npc.Levels
+			if levelReq ~= nil and typeof(npc.Levels) == "table" then
+				for _, reqLv in pairs(npc.Levels) do
+					if tonumber(reqLv) == tonumber(levelReq) then
+						matched = true
+						break
+					end
+				end
+			end
+
+			-- Fallback jika ada data string questName di NPCList
+			if not matched and questName then
+				matched = TableContainsValue(npc, questName)
+			end
+
+			if matched then
+				local pos = typeof(npc.Position) == "CFrame" and npc.Position.Position or npc.Position
+				local d = player:DistanceFromCharacter(pos)
+				if d < shortest then
+					shortest = d
+					nearestPos = pos
+				end
 			end
 		end
 	end
+
 	return nearestPos
 end
 
@@ -658,31 +691,62 @@ local function GetBestQuest()
 	local lv = player.Data.Level.Value
 	local sea = GetCurrentSea()
 
+	-- Override standar Kaitun (Krita++)
 	if lv >= 700 and sea == "Sea1" then
-		return { NameQuest = "FountainQuest", NameMonster = "Galley Captain", ID = 2 }
+		return {
+			NameQuest = "FountainQuest",
+			NameMonster = "Galley Captain",
+			ID = 2,
+			LevelReq = 650,
+			NPCPos = GetQuestNPCPosition("FountainQuest", 650),
+		}
 	elseif lv >= 1450 and sea == "Sea2" then
-		return { NameQuest = "ForgottenQuest", NameMonster = "Water Fighter", ID = 2 }
+		return {
+			NameQuest = "ForgottenQuest",
+			NameMonster = "Water Fighter",
+			ID = 2,
+			LevelReq = 1450,
+			NPCPos = GetQuestNPCPosition("ForgottenQuest", 1450),
+		}
 	elseif lv >= 275 and lv < 300 and sea == "Sea1" then
-		return { NameQuest = "ColosseumQuest", NameMonster = "Toga Warrior", ID = 1 }
+		return {
+			NameQuest = "ColosseumQuest",
+			NameMonster = "Toga Warrior",
+			ID = 1,
+			LevelReq = 250,
+			NPCPos = GetQuestNPCPosition("ColosseumQuest", 250),
+		}
 	end
 
 	local bestReq = -1
 	local best = nil
-	local skipList = { BartiloQuest = true, Trainees = true, MarineQuest = true, CitizenQuest = true }
+	local skipList = {
+		BartiloQuest = true,
+		Trainees = true,
+		MarineQuest = true,
+		CitizenQuest = true,
+	}
 
 	for questName, questEntries in pairs(quests) do
 		if not skipList[tostring(questName)] and typeof(questEntries) == "table" then
-			if GetQuestNPCPosition(questName) then
-				for questId, info in pairs(questEntries) do
-					if typeof(info) == "table" and info.LevelReq and info.LevelReq >= 0 and lv >= info.LevelReq and info.Task then
-						for mobName, count in pairs(info.Task) do
-							if tonumber(count) and count > 1 and info.LevelReq > bestReq then
-								bestReq = info.LevelReq
-								best = {
-									NameQuest = questName,
-									NameMonster = CleanName(mobName),
-									ID = questId
-								}
+			for questId, info in pairs(questEntries) do
+				if typeof(info) == "table" and type(info.LevelReq) == "number" and info.LevelReq >= 0 and lv >= info.LevelReq and type(info.Task) == "table" then
+					if info.LevelReq > bestReq then
+						-- Cek apakah quest ini ada di Sea saat ini lewat npc.Levels
+						local npcPos = GetQuestNPCPosition(questName, info.LevelReq)
+						if npcPos then
+							for mobName, count in pairs(info.Task) do
+								if tonumber(count) and count > 1 then
+									bestReq = info.LevelReq
+									best = {
+										NameQuest = questName,
+										NameMonster = CleanName(mobName),
+										ID = questId,
+										LevelReq = info.LevelReq,
+										NPCPos = npcPos,
+									}
+									break
+								end
 							end
 						end
 					end
@@ -937,16 +1001,18 @@ local function TrySmartPortal(targetPos)
 	end
 end
 
-local function FindLiveEnemy(targetName)
+local function FindLiveEnemy(targetName, allowBoss)
 	local closest, minDist = nil, math.huge
 	for _, v in ipairs(workspace.Enemies:GetChildren()) do
-		local mHrp = v:FindFirstChild("HumanoidRootPart")
-		local mHum = v:FindFirstChildOfClass("Humanoid")
-		if mHrp and mHum and mHum.Health > 0 and MatchEnemy(v.Name, targetName) then
-			local d = player:DistanceFromCharacter(mHrp.Position)
-			if d < minDist then
-				minDist = d
-				closest = v
+		if allowBoss or not v.Name:find("Boss") then
+			local mHrp = v:FindFirstChild("HumanoidRootPart")
+			local mHum = v:FindFirstChildOfClass("Humanoid")
+			if mHrp and mHum and mHum.Health > 0 and MatchEnemy(v.Name, targetName) then
+				local d = player:DistanceFromCharacter(mHrp.Position)
+				if d < minDist then
+					minDist = d
+					closest = v
+				end
 			end
 		end
 	end
@@ -954,7 +1020,7 @@ local function FindLiveEnemy(targetName)
 end
 
 -- Kumpulkan semua posisi spawn monster target untuk patroli (anti diam di NPC)
-local function FindAllEnemySpawns(targetName)
+local function FindAllEnemySpawns(targetName, refPos)
 	local positions = {}
 
 	local function addUnique(pos)
@@ -965,7 +1031,7 @@ local function FindAllEnemySpawns(targetName)
 	end
 
 	for _, v in ipairs(ReplicatedStorage:GetChildren()) do
-		if MatchEnemy(v.Name, targetName) and v:FindFirstChild("HumanoidRootPart") then
+		if not v.Name:find("Boss") and MatchEnemy(v.Name, targetName) and v:FindFirstChild("HumanoidRootPart") then
 			addUnique(v.HumanoidRootPart.Position)
 		end
 	end
@@ -987,6 +1053,12 @@ local function FindAllEnemySpawns(targetName)
 				addUnique(v:GetPivot().Position)
 			end
 		end
+	end
+
+	if refPos and #positions > 1 then
+		table.sort(positions, function(a, b)
+			return (a - refPos).Magnitude < (b - refPos).Magnitude
+		end)
 	end
 
 	return positions
@@ -1373,12 +1445,24 @@ task.spawn(function()
 					return
 				end
 
-				-- 1. Ambil Quest jika belum ada quest aktif
+				-- 1. Jika quest aktif sudah ketinggalan level (pindah pulau), langsung batal agar ambil quest baru
+				if HasActiveQuest() then
+					local curMob = GetActiveQuestMonster()
+					if curMob and not MatchEnemy(curMob, q.NameMonster) then
+						CommF_:InvokeServer("AbandonQuest")
+						QuestController.CurrentQuest = ""
+						QuestController.CurrentQuestName = ""
+						task.wait(0.35)
+						return
+					end
+				end
+
+				-- 2. Ambil Quest jika belum ada quest aktif
 				if not HasActiveQuest() then
 					if (tick() - LastTakeQuest) < 0.75 then return end
-					local npcPos = GetQuestNPCPosition(q.NameQuest)
+					local npcPos = q.NPCPos or GetQuestNPCPosition(q.NameQuest, q.LevelReq)
 					if not npcPos then
-						setStatus("NPC tidak ketemu: " .. q.NameQuest, Color3.fromRGB(255, 115, 115))
+						setStatus("NPC tidak ketemu: " .. tostring(q.NameQuest), Color3.fromRGB(255, 115, 115))
 						task.wait(1)
 						return
 					end
@@ -1390,6 +1474,7 @@ task.spawn(function()
 					if not autoAttack then return end
 
 					if player:DistanceFromCharacter(npcPos) <= 25 then
+						CancelActiveTween()
 						root.CFrame = CFrame.new(npcPos + Vector3.new(0, 3, 0))
 						CommF_:InvokeServer("StartQuest", q.NameQuest, q.ID)
 						CommF_:InvokeServer("SetSpawnPoint")
@@ -1402,22 +1487,10 @@ task.spawn(function()
 					return
 				end
 
-				-- 2. Tentukan target monster (prioritas dari quest aktif, fallback ke q.NameMonster)
+				-- 3. Tentukan target monster sesuai quest aktif / terbaik
 				local activeMob = GetActiveQuestMonster()
 				local targetMobName = activeMob or q.NameMonster
-
-				-- Jika quest aktif bukan untuk level saat ini dan tidak ada spawnnya, batalkan agar ambil quest baru
 				local enemy = FindLiveEnemy(targetMobName)
-				if not enemy and activeMob and not MatchEnemy(activeMob, q.NameMonster) then
-					local activeSpawns = FindAllEnemySpawns(activeMob)
-					if #activeSpawns == 0 then
-						CommF_:InvokeServer("AbandonQuest")
-						QuestController.CurrentQuest = ""
-						QuestController.CurrentQuestName = ""
-						task.wait(0.3)
-						return
-					end
-				end
 
 				if enemy then
 					local eHrp = enemy:FindFirstChild("HumanoidRootPart")
@@ -1446,7 +1519,7 @@ task.spawn(function()
 						until not HasActiveQuest() or (tick() - startTick) >= 60
 					end
 				else
-					-- 3. Patroli titik spawn monster (tidak nongkrong di NPC quest)
+					-- 4. Patroli titik spawn monster (tidak nongkrong di NPC quest)
 					local spawns = FindAllEnemySpawns(targetMobName)
 					if #spawns > 0 then
 						if SpawnPatrolIndex > #spawns then
