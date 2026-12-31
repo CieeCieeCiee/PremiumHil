@@ -94,6 +94,7 @@ local lockConnection = nil
 local highJump = false
 local autoAttack = false
 local autoMelee = false
+local autoSea2 = false
 local isRedeeming = false
 
 local ActiveTween = nil
@@ -117,7 +118,7 @@ end
 -- GUI SETUP (PREMIUM HILMI)
 --==================================================
 
-local EXPANDED_SIZE = UDim2.new(0, 340, 0, 412)
+local EXPANDED_SIZE = UDim2.new(0, 340, 0, 456)
 local MINIMIZED_SIZE = UDim2.new(0, 220, 0, 44)
 
 local BTN_OFF_COLOR = Color3.fromRGB(22, 28, 36)
@@ -299,7 +300,7 @@ local function setStatus(msg, color)
 end
 
 --==================================================
--- BUTTONS GRID (2 KOLOM x 5 BARIS) + REDEEM BUTTON
+-- BUTTONS GRID (2 KOLOM x 5 BARIS) + REDEEM & AUTO SEA 2
 --==================================================
 
 local buttonGrid = Instance.new("Frame")
@@ -366,6 +367,21 @@ redeemButton.TextSize = 13
 redeemButton.Text = "Redeem All Codes"
 redeemButton.Parent = content
 Instance.new("UICorner", redeemButton).CornerRadius = UDim.new(0, 8)
+
+-- Row 7 (Full-Width): Auto Sea 2 Toggle
+local sea2Button = Instance.new("TextButton")
+sea2Button.Name = "AutoSea2"
+sea2Button.Size = UDim2.new(1, -24, 0, 36)
+sea2Button.Position = UDim2.new(0, 12, 0, 360)
+sea2Button.BackgroundColor3 = BTN_OFF_COLOR
+sea2Button.BackgroundTransparency = 0.25
+sea2Button.BorderSizePixel = 0
+sea2Button.TextColor3 = Color3.new(1, 1, 1)
+sea2Button.Font = Enum.Font.GothamBold
+sea2Button.TextSize = 13
+sea2Button.Text = "Auto Sea 2: OFF"
+sea2Button.Parent = content
+Instance.new("UICorner", sea2Button).CornerRadius = UDim.new(0, 8)
 
 --==================================================
 -- LOGIKA MINIMIZE / MAXIMIZE
@@ -797,7 +813,7 @@ local function BringMobsNear(targetName, anchorCF)
 end
 
 local function TweenTo(target, waitFinish)
-	if not autoAttack then
+	if not (autoAttack or autoSea2) then
 		CancelActiveTween()
 		return false
 	end
@@ -849,7 +865,7 @@ local function TweenTo(target, waitFinish)
 	ActiveTween:Play()
 
 	if waitFinish then
-		while autoAttack and ActiveTween and ActiveTween.PlaybackState == Enum.PlaybackState.Playing do
+		while (autoAttack or autoSea2) and ActiveTween and ActiveTween.PlaybackState == Enum.PlaybackState.Playing do
 			if not root.Parent or hum.Health <= 0 then
 				CancelActiveTween()
 				return false
@@ -955,7 +971,78 @@ local function FindAllEnemySpawns(targetName)
 end
 
 --==================================================
--- STOP ALL MOVEMENT, LOCKS & AUTO ATTACK
+-- UNLOCK SECOND SEA (DARI KRITA++)
+--==================================================
+
+local function UnlockSecondSea()
+	local travel = CommF_:InvokeServer("TravelDressrosa")
+	if typeof(travel) == "string" and travel:find("Cannot") then
+		local data = CommF_:InvokeServer("DressrosaQuestProgress")
+		if typeof(data) ~= "table" then return end
+
+		if not data.UsedKey then
+			if not data.TalkedDetective then
+				setStatus("Sea 2: Bicara ke Detective", Color3.fromRGB(255, 225, 90))
+				CommF_:InvokeServer("DressrosaQuestProgress", "Detective")
+				task.wait(0.5)
+			end
+
+			local keyTool = player.Backpack:FindFirstChild("Key")
+			local char = player.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if keyTool and hum then
+				hum:EquipTool(keyTool)
+				task.wait(0.3)
+			end
+
+			setStatus("Sea 2: Pakai Key", Color3.fromRGB(255, 225, 90))
+			CommF_:InvokeServer("DressrosaQuestProgress", "UseKey")
+			task.wait(0.5)
+		elseif not data.KilledIceBoss then
+			setStatus("Sea 2: Lawan Ice Admiral", Color3.fromRGB(255, 190, 90))
+			local boss = FindLiveEnemy("Ice Admiral")
+			if boss then
+				local bHrp = boss:FindFirstChild("HumanoidRootPart")
+				local bHum = boss:FindFirstChildOfClass("Humanoid")
+				local char = player.Character
+				local root = char and char:FindFirstChild("HumanoidRootPart")
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+				if bHrp and bHum and bHum.Health > 0 and root and hum then
+					local startTick = tick()
+					repeat
+						if not autoSea2 or not root.Parent or hum.Health <= 0 then break end
+						if not boss.Parent or not bHrp.Parent or bHum.Health <= 0 then break end
+
+						local hoverPos = bHrp.Position + Vector3.new(0, 20, 5)
+						if player:DistanceFromCharacter(bHrp.Position) > 45 then
+							TweenTo(hoverPos, false)
+						else
+							CancelActiveTween()
+							root.CFrame = CFrame.new(hoverPos)
+							EquipBestWeapon()
+							Attack()
+						end
+						task.wait(0.08)
+					until (tick() - startTick) >= 90
+				end
+			else
+				setStatus("Sea 2: Ke ruang Ice Admiral", Color3.fromRGB(255, 225, 90))
+				TweenTo(Vector3.new(1328, 43, -1346), false)
+			end
+		else
+			setStatus("Sea 2: Pindah ke Dressrosa...", Color3.fromRGB(115, 255, 130))
+			CommF_:InvokeServer("TravelDressrosa")
+			task.wait(3)
+		end
+	else
+		setStatus("Sea 2: Menuju Dressrosa...", Color3.fromRGB(115, 255, 130))
+		task.wait(3)
+	end
+end
+
+--==================================================
+-- STOP ALL MOVEMENT, LOCKS, AUTO ATTACK & AUTO SEA 2
 --==================================================
 
 local function stopAutoAttack()
@@ -965,6 +1052,15 @@ local function stopAutoAttack()
 	setCollision(true)
 	autoAttackButton.Text = "Auto Attack: OFF"
 	autoAttackButton.BackgroundColor3 = BTN_OFF_COLOR
+end
+
+local function stopAutoSea2()
+	autoSea2 = false
+	CancelActiveTween()
+	clearBodyVelocity()
+	setCollision(true)
+	sea2Button.Text = "Auto Sea 2: OFF"
+	sea2Button.BackgroundColor3 = BTN_OFF_COLOR
 end
 
 local function stopFlying()
@@ -1015,6 +1111,7 @@ end
 
 local function toggleLockPosition(targetPos, targetName, activeStateSetter, currentActive)
 	stopAutoAttack()
+	stopAutoSea2()
 	stopFlying()
 
 	if currentActive then
@@ -1036,6 +1133,7 @@ end
 
 local function flyToPosition(targetPosition)
 	stopAutoAttack()
+	stopAutoSea2()
 	stopLocking()
 	stopFlying()
 	task.wait()
@@ -1141,6 +1239,7 @@ autoAttackButton.MouseButton1Click:Connect(function()
 		stopAutoAttack()
 		setStatus("Ready", Color3.fromRGB(115, 255, 130))
 	else
+		stopAutoSea2()
 		stopFlying()
 		stopLocking()
 		autoAttack = true
@@ -1186,12 +1285,36 @@ redeemButton.MouseButton1Click:Connect(function()
 	end)
 end)
 
+sea2Button.MouseButton1Click:Connect(function()
+	if autoSea2 then
+		stopAutoSea2()
+		setStatus("Ready", Color3.fromRGB(115, 255, 130))
+	else
+		if GetCurrentSea() ~= "Sea1" then
+			setStatus("Sudah di luar Sea 1!", Color3.fromRGB(255, 115, 115))
+			return
+		end
+		if player.Data.Level.Value < 700 then
+			setStatus("Butuh Lv 700 untuk Sea 2!", Color3.fromRGB(255, 115, 115))
+			return
+		end
+
+		stopAutoAttack()
+		stopFlying()
+		stopLocking()
+		autoSea2 = true
+		sea2Button.Text = "Auto Sea 2: ON"
+		sea2Button.BackgroundColor3 = BTN_ON_COLOR
+		setStatus("Auto Sea 2 dimulai...", Color3.fromRGB(255, 225, 90))
+	end
+end)
+
 --==================================================
--- BACKGROUND LOOPS: NOCLIP, AUTO ATTACK & AUTO MELEE
+-- BACKGROUND LOOPS: NOCLIP, AUTO ATTACK, AUTO MELEE & AUTO SEA 2
 --==================================================
 
 local noclipConn = RunService.Stepped:Connect(function()
-	if autoAttack then
+	if autoAttack or autoSea2 then
 		local char = player.Character
 		local root = char and char:FindFirstChild("HumanoidRootPart")
 		if char and root then
@@ -1315,7 +1438,7 @@ task.spawn(function()
 						TweenTo(spawnPos + Vector3.new(0, 25, 0), true)
 						task.wait(0.25)
 					else
-						-- Cadangan: cari monster terdekat di sekitar area quest agar tidak macet
+						-- Cadangan: tunggu spawn jika posisi belum termuat
 						setStatus("Tunggu spawn: " .. targetMobName, Color3.fromRGB(255, 225, 90))
 						task.wait(0.5)
 					end
@@ -1344,6 +1467,26 @@ task.spawn(function()
 			end)
 		end
 		task.wait(0.5)
+	end
+end)
+
+-- Loop Auto Sea 2 (Unlock Second Sea)
+task.spawn(function()
+	while screenGui.Parent do
+		task.wait(0.2)
+		if autoSea2 then
+			if GetCurrentSea() ~= "Sea1" then
+				stopAutoSea2()
+				setStatus("Sudah di Sea 2!", Color3.fromRGB(115, 255, 130))
+			else
+				local ok, err = pcall(UnlockSecondSea)
+				if not ok then
+					warn("[Premium Hilmi AutoSea2 Error]:", err)
+					setStatus("Err Sea 2: " .. tostring(err):sub(1, 28), Color3.fromRGB(255, 100, 100))
+					task.wait(1)
+				end
+			end
+		end
 	end
 end)
 
@@ -1388,6 +1531,7 @@ end)
 
 screenGui.Destroying:Connect(function()
 	stopAutoAttack()
+	stopAutoSea2()
 	autoMelee = false
 	stopFlying()
 	stopLocking()
