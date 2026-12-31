@@ -42,6 +42,40 @@ local TARGET_P2 = Vector3.new(5522.91, 10.63, 930.93)
 local TARGET_P3 = Vector3.new(5075.45, 12.05, 453.28)
 
 --==================================================
+-- REDEEM CODES LIST (AKTIF)
+--==================================================
+
+local REDEEM_CODES = {
+	-- 2x EXP Codes
+	"EASTEREXP",
+	"SUB2GAMERROBOT_EXP1",
+	"Sub2Fer999",
+	"Enyu_is_Pro",
+	"Magicbus",
+	"JCWK",
+	"Starcodeheo",
+	"Bluxxy",
+	"StrawHatMaine",
+	"Sub2OfficialNoobie",
+	"Sub2NoobMaster123",
+	"Sub2Daigrock",
+	"Axiore",
+	"TantaiGaming",
+	"TheGreatAce",
+	"Sub2CaptainMaui",
+	"kittgaming",
+	-- Title & Beli Codes
+	"BIGNEWS",
+	"Fudd10",
+	"fudd10_v2",
+	"CHANDLER",
+	-- Stat Reset Codes (hapus "--" di depan jika memang ingin reset stat)
+	-- "KITT_RESET",
+	-- "Sub2UncleKizaru",
+	-- "SUB2GAMERROBOT_RESET1",
+}
+
+--==================================================
 -- SETTINGS & VARIABLES
 --==================================================
 
@@ -60,6 +94,7 @@ local lockConnection = nil
 local highJump = false
 local autoAttack = false
 local autoMelee = false
+local isRedeeming = false
 
 local ActiveTween = nil
 local LastTweenTarget = nil
@@ -81,7 +116,7 @@ end
 -- GUI SETUP (PREMIUM HILMI)
 --==================================================
 
-local EXPANDED_SIZE = UDim2.new(0, 340, 0, 374)
+local EXPANDED_SIZE = UDim2.new(0, 340, 0, 412)
 local MINIMIZED_SIZE = UDim2.new(0, 220, 0, 44)
 
 local BTN_OFF_COLOR = Color3.fromRGB(22, 28, 36)
@@ -263,12 +298,12 @@ local function setStatus(msg, color)
 end
 
 --==================================================
--- BUTTONS GRID (2 KOLOM x 5 BARIS)
+-- BUTTONS GRID (2 KOLOM x 5 BARIS) + REDEEM BUTTON
 --==================================================
 
 local buttonGrid = Instance.new("Frame")
 buttonGrid.Name = "ButtonGrid"
-buttonGrid.Size = UDim2.new(1, -24, 0, 222)
+buttonGrid.Size = UDim2.new(1, -24, 0, 214)
 buttonGrid.Position = UDim2.new(0, 12, 0, 96)
 buttonGrid.BackgroundTransparency = 1
 buttonGrid.Parent = content
@@ -315,6 +350,21 @@ local jumpButton = createButton("HighJump", "High Jump: OFF", 8)
 -- Row 5: Auto Attack & Auto Melee Stat
 local autoAttackButton = createButton("AutoAttack", "Auto Attack: OFF", 9)
 local autoMeleeButton  = createButton("AutoMelee", "Melee: OFF", 10)
+
+-- Row 6 (Full-Width): Redeem All Codes
+local redeemButton = Instance.new("TextButton")
+redeemButton.Name = "RedeemCodes"
+redeemButton.Size = UDim2.new(1, -24, 0, 36)
+redeemButton.Position = UDim2.new(0, 12, 0, 316)
+redeemButton.BackgroundColor3 = BTN_OFF_COLOR
+redeemButton.BackgroundTransparency = 0.25
+redeemButton.BorderSizePixel = 0
+redeemButton.TextColor3 = Color3.new(1, 1, 1)
+redeemButton.Font = Enum.Font.GothamBold
+redeemButton.TextSize = 13
+redeemButton.Text = "Redeem All Codes"
+redeemButton.Parent = content
+Instance.new("UICorner", redeemButton).CornerRadius = UDim.new(0, 8)
 
 --==================================================
 -- LOGIKA MINIMIZE / MAXIMIZE
@@ -492,7 +542,6 @@ local function GetActiveQuestMonster()
 	return nil
 end
 
--- Ambil daftar Quest yang NPC-nya memang ada di Sea sekarang
 local function GetQuestNPCPosition(questName)
 	local guide = GetGuideData()
 	if not guide or not guide.NPCList then return nil end
@@ -536,7 +585,6 @@ local function GetBestQuest()
 
 	for questName, questEntries in pairs(quests) do
 		if not skipList[tostring(questName)] and typeof(questEntries) == "table" then
-			-- Pastikan NPC quest ada di Sea saat ini
 			if GetQuestNPCPosition(questName) then
 				for questId, info in pairs(questEntries) do
 					if typeof(info) == "table" and info.LevelReq and info.LevelReq >= 0 and lv >= info.LevelReq and info.Task then
@@ -613,7 +661,6 @@ local function Attack()
 		return
 	end
 
-	-- Auto V skill untuk Black Leg / Death Step
 	pcall(function()
 		if (tool.Name == "Black Leg" and tool.Level.Value >= 150) or (tool.Name == "Death Step" and tool.Level.Value >= 400) then
 			local skillGui = player.PlayerGui.Main.Skills:FindFirstChild(tool.Name)
@@ -724,7 +771,6 @@ local function TweenTo(target, waitFinish)
 		return true
 	end
 
-	-- Jangan reset tween terus-terusan jika target tidak banyak berubah
 	if not waitFinish and ActiveTween and ActiveTween.PlaybackState == Enum.PlaybackState.Playing and LastTweenTarget then
 		if (LastTweenTarget - targetPos).Magnitude < 6 then
 			return true
@@ -773,14 +819,14 @@ local function TrySmartPortal(targetPos)
 
 	if sea == "Sea1" then
 		portals = {
-			Vector3.new(61163.8515625, 11.6796875, 1819.7841796875),   -- Underwater City
-			Vector3.new(-4607.82275, 872.54248, -1667.55688),          -- Sky 1
-			Vector3.new(-7894.6176757813, 5547.1416015625, -380.29119873047), -- Upper Sky
+			Vector3.new(61163.8515625, 11.6796875, 1819.7841796875),
+			Vector3.new(-4607.82275, 872.54248, -1667.55688),
+			Vector3.new(-7894.6176757813, 5547.1416015625, -380.29119873047),
 		}
 	elseif sea == "Sea2" then
 		portals = {
-			Vector3.new(923.21252441406, 126.9760055542, 32852.83203125), -- Ghost Ship
-			Vector3.new(-6508.5581054688, 89.034996032715, -132.83953857422), -- Frost / Swan
+			Vector3.new(923.21252441406, 126.9760055542, 32852.83203125),
+			Vector3.new(-6508.5581054688, 89.034996032715, -132.83953857422),
 		}
 	end
 
@@ -821,13 +867,11 @@ local function FindLiveEnemy(targetName)
 end
 
 local function FindEnemySpawnPos(targetName)
-	-- Cek monster yang belum spawn penuh di ReplicatedStorage
 	for _, v in ipairs(ReplicatedStorage:GetChildren()) do
 		if MatchEnemy(v.Name, targetName) and v:FindFirstChild("HumanoidRootPart") then
 			return v.HumanoidRootPart.Position
 		end
 	end
-	-- Cek folder spawn modern Blox Fruits
 	local fortFolder = ReplicatedStorage:FindFirstChild("FortBuilderReplicatedSpawnPositionsFolder")
 	if fortFolder then
 		for _, v in ipairs(fortFolder:GetChildren()) do
@@ -1048,6 +1092,36 @@ autoMeleeButton.MouseButton1Click:Connect(function()
 	autoMelee = not autoMelee
 	autoMeleeButton.Text = autoMelee and "Melee: ON" or "Melee: OFF"
 	autoMeleeButton.BackgroundColor3 = autoMelee and BTN_ON_COLOR or BTN_OFF_COLOR
+end)
+
+redeemButton.MouseButton1Click:Connect(function()
+	if isRedeeming then return end
+	isRedeeming = true
+	redeemButton.BackgroundColor3 = BTN_ON_COLOR
+
+	task.spawn(function()
+		local redeemRemote = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("Redeem")
+		if redeemRemote then
+			for i, code in ipairs(REDEEM_CODES) do
+				if not screenGui.Parent then break end
+				redeemButton.Text = string.format("Redeeming (%d/%d)...", i, #REDEEM_CODES)
+				setStatus("Redeem: " .. code, Color3.fromRGB(255, 225, 90))
+				pcall(function()
+					redeemRemote:InvokeServer(code)
+				end)
+				task.wait(0.15)
+			end
+			setStatus("Semua kode selesai di-redeem!", Color3.fromRGB(115, 255, 130))
+		else
+			setStatus("Remote Redeem tidak ditemukan", Color3.fromRGB(255, 115, 115))
+		end
+
+		if redeemButton and redeemButton.Parent then
+			redeemButton.Text = "Redeem All Codes"
+			redeemButton.BackgroundColor3 = BTN_OFF_COLOR
+		end
+		isRedeeming = false
+	end)
 end)
 
 --==================================================
