@@ -725,6 +725,14 @@ local function GetBestQuest()
 			LevelReq = 250,
 			NPCPos = GetQuestNPCPosition("ColosseumQuest", 250),
 		}
+	elseif lv >= 190 and lv <= 210 and sea == "Sea1" then
+		return {
+			NameQuest = "SkyQuest",
+			NameMonster = "Dark Master",
+			ID = 2,
+			LevelReq = 175,
+			NPCPos = GetQuestNPCPosition("SkyQuest", 175),
+		}
 	end
 
 	local bestReq = -1
@@ -1640,17 +1648,7 @@ task.spawn(function()
 					setStatus("Menunggu karakter...", Color3.fromRGB(255, 225, 90))
 					return
 				end
--- Otomatis Talk P1 -> P2 -> P3 sekali saat mencapai Lv 190 di Sea 1
-				local lv = player.Data.Level.Value
-				if GetCurrentSea() == "Sea1" and lv >= 190 and lv < 195 and not prisonerTalkDone then
-					local selesai = RunAutoTalkPrisoners()
-					if selesai then
-						prisonerTalkDone = true
-						setStatus("Talk P1-P3 selesai, lanjut farm!", Color3.fromRGB(115, 255, 130))
-						task.wait(0.5)
-					end
-					return
-				end
+
 				local q = GetBestQuest()
 				if not q then
 					setStatus("Quest tidak ditemukan", Color3.fromRGB(255, 115, 115))
