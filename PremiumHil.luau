@@ -109,7 +109,9 @@ local ATTACK_DELAY = 0.3
 local LastAttack = 0
 local LastBusoTry = 0
 
-local BRING_DELAY = 0.8        -- jeda tarik mob (detik)
+local isGrounding = false      -- jeda menapak tanah saat ambil quest (reset air-time)
+local USE_BRING_MOB = false    -- false = matikan BringMob & SimulationRadius sepenuhnya
+local BRING_DELAY = 1.5        -- jeda tarik mob jika USE_BRING_MOB diubah ke true
 local LastBring = 0
 local LastSimRadius = 0
 
@@ -886,6 +888,8 @@ local parts = {}
 end
 
 local function BringMobsNear(targetName, anchorCF)
+	if not USE_BRING_MOB then return end
+
 	local now = tick()
 	if (now - LastBring) < BRING_DELAY then return end
 	LastBring = now
@@ -893,23 +897,17 @@ local function BringMobsNear(targetName, anchorCF)
 	local char = player.Character
 	if not char or not char:FindFirstChild("HumanoidRootPart") or not anchorCF then return end
 
-	-- Set SimulationRadius cukup tiap 4 detik sekali
-	if (now - LastSimRadius) >= 4 then
-		LastSimRadius = now
-		pcall(sethiddenproperty, player, "SimulationRadius", math.huge)
-	end
-
+	-- Tanpa SimulationRadius: hanya geser mob yang memang sudah natural dimiliki client
 	local count = 0
 	for _, mob in ipairs(workspace.Enemies:GetChildren()) do
 		local mHrp = mob:FindFirstChild("HumanoidRootPart")
 		local mHum = mob:FindFirstChildOfClass("Humanoid")
 		if mHrp and mHum and mHum.Health > 0 and MatchEnemy(mob.Name, targetName) then
 			local distToAnchor = (mHrp.Position - anchorCF.Position).Magnitude
-			if distToAnchor <= 120 then
+			if distToAnchor <= 65 then
 				count = count + 1
-				-- Hanya geser jika mob memang terpisah > 5 stud dari titik kumpul
-				if distToAnchor > 5 then
-					local canOwn = true
+				if distToAnchor > 6 then
+					local canOwn = false
 					if isnetworkowner then
 						local ok, res = pcall(isnetworkowner, mHrp)
 						if ok then canOwn = res end
@@ -921,7 +919,7 @@ local function BringMobsNear(targetName, anchorCF)
 						mHrp.CFrame = anchorCF
 					end
 				end
-				if count >= 3 then break end
+				if count >= 2 then break end
 			end
 		end
 	end
@@ -1621,7 +1619,7 @@ end)
 --==================================================
 
 local noclipConn = RunService.Stepped:Connect(function()
-	if autoAttack or autoSea2 then
+	if (autoAttack or autoSea2) and not isGrounding then
 		local char = player.Character
 		local root = char and char:FindFirstChild("HumanoidRootPart")
 		if char and root then
@@ -1688,14 +1686,31 @@ task.spawn(function()
 
 					if player:DistanceFromCharacter(npcPos) <= 25 then
 						CancelActiveTween()
-						root.CFrame = CFrame.new(npcPos + Vector3.new(0, 3, 0))
+
+						-- Matikan float & aktifkan kolisi sementara agar karakter menapak tanah di NPC
+						isGrounding = true
+						clearBodyVelocity()
+						setCollision(true)
+						root.AssemblyLinearVelocity = Vector3.zero
+						root.CFrame = CFrame.new(npcPos + Vector3.new(0, 2.5, 0))
+
+						QuestController.CurrentQuest = ""
+						QuestController.CurrentQuestName = ""
+						SpawnPatrolIndex = 1
+
 						CommF_:InvokeServer("StartQuest", q.NameQuest, q.ID)
 						CommF_:InvokeServer("SetSpawnPoint")
 						LastTakeQuest = tick()
 
-						-- Tunggu quest masuk maksimal 1.5 detik
+						-- Tunggu quest masuk & karakter sempat menyentuh lantai (FloorMaterial ~= Air)
 						local waitStart = tick()
-						repeat task.wait(0.1) until HasActiveQuest() or not autoAttack or (tick() - waitStart) >= 1.5
+						repeat
+							task.wait(0.1)
+						until not autoAttack
+							or (HasActiveQuest() and (tick() - waitStart) >= 0.6 and hum.FloorMaterial ~= Enum.Material.Air)
+							or (tick() - waitStart) >= 1.8
+
+						isGrounding = false
 					end
 					return
 				end
